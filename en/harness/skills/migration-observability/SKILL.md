@@ -260,11 +260,20 @@ Whether the `-v <src>:<dst>:ro` form works is documented differently for each ru
 |---------|----------------|------|
 | Apple `container` (macOS 26, Apple silicon) | `container` | Confirmed on macOS 26.7.3. The default memory (1G) is not enough, so add `-m 4g` |
 | Finch | `finch` | Confirmed with Finch 1.14.1 on macOS 26.7.3, Apple M4 (LGTM 0.41.2) |
-| Docker | `docker` | Not verified |
+| Docker | `docker` | Confirmed with Docker 25.0.18 on Amazon Linux 2023 (x86_64) (LGTM 0.40.0), using a test app that sends OTLP, both on the host and in a container |
 
 Windows hosts are not verified.
 Finch does not accept `run -d` together with `--rm` (`flags -d and --rm cannot be specified together`).
 The check script therefore does not use `--rm`, and removes the container with `"$CLI" rm -f aimf-lgtm` before starting it and after the verdict.
+
+#### Network address range
+
+When the container network's addresses are not in a private range, Pyroscope inside LGTM exits with the error `no private IP address found, and explicit IP not provided`, and the LGTM container stops with it.
+This was observed where Docker's `daemon.json` assigned `240.10.0.0/24`.
+In that case, create a network with a private range (`docker network create --subnet 192.168.250.0/24 <name>`) and pass its name to the check script in `LGTM_NETWORK`.
+When the app runs on the host, also pass `OTLP_ENDPOINT=http://127.0.0.1:4318`.
+Passing `LGTM_NETWORK` changes the default destination to the LGTM container, which an app on the host cannot reach.
+The Pyroscope error appears in the log when the LGTM container is given the environment variable `ENABLE_LOGS_PYROSCOPE=true`.
 
 #### Disk space
 
@@ -296,7 +305,7 @@ In that case, put the app and LGTM on the same container network, and point the 
 
 - Create a network (`"$CLI" network create <name>`) and pass its name to the check script in `LGTM_NETWORK`. The check script attaches LGTM to that network. The publish on `127.0.0.1` for the host stays as it is
 - The check script puts the destination in `OTEL_EXPORTER_OTLP_ENDPOINT` and passes it to the path scripts. The path scripts pass that value to the app container as an environment variable
-- The default destination depends on the runtime. With Finch, the container name (`http://aimf-lgtm:4318`) was confirmed to work (Finch 1.14.1 on macOS). With Apple `container` (1.6.1), the container name does not resolve (`NXDOMAIN`), so the check script uses the IP address obtained with `container inspect`. Docker is not verified. If `OTLP_ENDPOINT` is given, that value is used
+- The default destination depends on the runtime. With Finch and Docker, the container name (`http://aimf-lgtm:4318`) was confirmed to work (Finch 1.14.1 on macOS, Docker 25.0.18 on Amazon Linux 2023). With Apple `container` (1.6.1), the container name does not resolve (`NXDOMAIN`), so the check script uses the IP address obtained with `container inspect`. If `OTLP_ENDPOINT` is given, that value is used
 - The check script waits for LGTM first until the LGTM log shows `are up and running`, and then checks whether the receiver is reachable from the host. In an environment where the host cannot reach LGTM, the latter times out and the script moves on, so it still waits
 - If the RUM check cannot reach the app's port from the host, fetch the page from an HTTP client container on the same network
 - When the app logs to stdout, capture only the stdout of `"$CLI" logs <app container>` into `APP_LOG`, and capture stderr into a separate file. The JVM and others print startup lines to stderr, so mixing them makes OBS-6 fail
@@ -375,6 +384,9 @@ EXPECTED_SPANS=(
 command -v jq >/dev/null 2>&1 || { echo "jq not found"; exit 1; }
 [ "${#EXPECTED_SPANS[@]}" -gt 0 ] || { echo "EXPECTED_SPANS is empty (no check)"; exit 1; }
 
+# Is the LGTM container running? Docker and Finch list running containers with ps, Apple container with list
+lgtm_running() { { "$CLI" ps 2>/dev/null || "$CLI" list 2>/dev/null; } | grep -qw aimf-lgtm; }
+
 run_paths() {
   "$CLI" rm -f aimf-lgtm >/dev/null 2>&1 || true   # Finch does not accept run -d together with --rm, so remove it ourselves
   rm -rf "$OUT_DIR"; mkdir -p "$OUT_DIR"; chmod 777 "$OUT_DIR"
@@ -385,7 +397,11 @@ run_paths() {
     "$LGTM_IMAGE" --otelcol-config=/etc/aimf/otelcol-file.yaml >/dev/null || exit 1
   trap '"$CLI" rm -f aimf-lgtm >/dev/null 2>&1' EXIT
   # Wait for startup on the LGTM log, which works even where the host cannot reach LGTM
-  for _ in $(seq 1 120); do "$CLI" logs aimf-lgtm 2>&1 | grep -q 'are up and running' && break; sleep 1; done
+  for _ in $(seq 1 120); do
+    "$CLI" logs aimf-lgtm 2>&1 | grep -q 'are up and running' && break
+    lgtm_running || { echo "LGTM exited during startup. Last lines of its log:"; "$CLI" logs aimf-lgtm 2>&1 | tail -n 20; exit 1; }
+    sleep 1
+  done
   # If the host can reach the receiver, also wait until it accepts (where it cannot, move on after the timeout)
   for _ in $(seq 1 15); do curl -s -o /dev/null http://127.0.0.1:4318/ && break; sleep 1; done
   local endpoint="${OTLP_ENDPOINT:-http://127.0.0.1:4318}"
@@ -535,7 +551,7 @@ OBSERVABILITY_TESTS=(
 With `REQUIRE_OBSERVABILITY=1`, the integration gate fails when no check is registered.
 Removing the check after instrumentation is in lets missing instrumentation pass silently, so treat removing it as HOLD-3 (a change to the expected list).
 
-When the migration is complete and `OBSERVABILITY_TESTS` is still empty, `./verify.sh` prints a notice right after all-PASS that observability has not been done.
+When the migration is complete and `OBSERVABILITY_TESTS` is still empty, `./verify.sh` prints observability setup as a remaining task right after all-PASS.
 The notice is not a FAIL and does not change the exit code.
 It disappears once a check is registered.
 A project that chose "no instrumentation" in step 1 keeps seeing it.
@@ -569,6 +585,7 @@ The reason for not instrumenting is in the ADR, so the notice needs no action.
 | OBS-7 fails | The metric export interval is long and nothing was exported before the path ended (`OTEL_METRIC_EXPORT_INTERVAL`), or the HTTP route names differ from `EXPECTED_SPANS` |
 | OBS-8 fails | SDK instrumentation attaches concrete URLs or IDs to metrics as attributes |
 | LGTM fails to start | A conflict on port 4318 or 3000, not enough memory (`-m`), write permission on the output directory, or a different mount syntax for the runtime. Or an `aimf-lgtm` from a previous run remains (remove it with `"$CLI" rm -f aimf-lgtm`) |
+| The run stops with `LGTM exited during startup` | One of the components inside LGTM exited while starting. Find which one in the log lines printed after the message. If it is Pyroscope, the container network's addresses may not be in a private range ("Network address range" in step 4) |
 | The golden path fails with `no space left on device` | The container runtime's disk has run out. LGTM still starts, so the failure first appears in a container created later. Check with "Disk space" in step 4, show a person what can be removed, and stop (HOLD-6) |
 | With the app in a container, the check reports `no telemetry written` | The destination is still `127.0.0.1`. Check that `LGTM_NETWORK` is passed and that `OTEL_EXPORTER_OTLP_ENDPOINT` reaches the app container. With Apple `container`, send to the IP address rather than the container name |
 | It starts but no file is written | The exporter names in the overlay do not match that LGTM version's default configuration. Check the startup log for collector errors |

@@ -136,8 +136,8 @@ Phase 4: Final verification
      (convert them into a machine-runnable check and freeze them)
   → ★ Return the new perspectives you encountered to the Playbook's perspective table (CP-11. Do not let them end with the project)
   → If extra work is needed, do it via "Start subtask: <taskname>"
-  → When not proceeding to Phase 5, list observability (Phase 5, optional) as a remaining task in the
-     completion report. The migration is complete without it (./verify.sh prints the same notice right after all-PASS)
+  → When not proceeding to Phase 5, list observability setup (Phase 5, optional) as a remaining task
+     in the completion report. The migration is complete without it (./verify.sh prints the same notice right after all-PASS)
 ```
 
 ```

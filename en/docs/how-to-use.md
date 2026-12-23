@@ -169,8 +169,8 @@ It is complete once the unaddressed count in the adaptation ledger reaches zero 
 independent-verification record and the negative-test records for all perspectives are in place.
 
 After completion, you can optionally go on to Phase 5 (Operational verification), which makes the app's
-behavior observable through traces, logs and metrics. If you do not, the AI lists observability as a remaining
-task in the completion report, and `./verify.sh` prints a notice right after all-PASS that it has not been done.
+behavior observable through traces, logs and metrics. If you do not, the AI lists observability setup as a
+remaining task in the completion report, and `./verify.sh` prints the same remaining task right after all-PASS.
 The notice is not a FAIL and does not affect the completion of the migration.
 
 ## 6. What is machine-checked at the verification gates

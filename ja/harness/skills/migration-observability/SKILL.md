@@ -260,11 +260,20 @@ LGTM に付属の起動スクリプト（`run-lgtm.sh`）は使わない。
 |---------|----------------|------|
 | Apple `container`（macOS 26、Apple silicon） | `container` | macOS 26.7.3 で確認済み。既定のメモリ（1G）では足りないので、`-m 4g` を付ける |
 | Finch | `finch` | Finch 1.14.1、macOS 26.7.3、Apple M4 で確認済み（LGTM 0.41.2） |
-| Docker | `docker` | 未検証 |
+| Docker | `docker` | Docker 25.0.18、Amazon Linux 2023（x86_64）で確認済み（LGTM 0.40.0）。OTLP を送るテスト用のアプリを、ホストとコンテナの両方で動かして確かめた |
 
 Windows のホストは未検証である。
 Finch は `run -d` と `--rm` を同時に受け付けない（`flags -d and --rm cannot be specified together`）。
 そのため検査スクリプトは `--rm` を使わず、起動の前と判定の後に `"$CLI" rm -f aimf-lgtm` でコンテナを消す。
+
+#### ネットワークのアドレスの範囲
+
+コンテナのネットワークのアドレスがプライベートアドレスの範囲にないと、LGTM の中の Pyroscope が `no private IP address found, and explicit IP not provided` というエラーで終了し、LGTM のコンテナも止まる。
+Docker の `daemon.json` の設定で `240.10.0.0/24` が割り当てられていた環境で観測した。
+この場合は、プライベートアドレスの範囲を指定してネットワークを作り（`docker network create --subnet 192.168.250.0/24 <名前>`）、その名前を `LGTM_NETWORK` で検査スクリプトに渡す。
+アプリをホストで動かすときは、`OTLP_ENDPOINT=http://127.0.0.1:4318` も渡す。
+`LGTM_NETWORK` を渡すと、送り先の既定が LGTM のコンテナあてに変わり、ホストのアプリからは届かなくなるためである。
+Pyroscope のエラーは、LGTM のコンテナに環境変数 `ENABLE_LOGS_PYROSCOPE=true` を渡すとログに出る。
 
 #### ディスクの空き
 
@@ -296,7 +305,7 @@ Finch と Apple `container` は、ホストの空きとは別に、コンテナ�
 
 - ネットワークを作り（`"$CLI" network create <名前>`）、その名前を `LGTM_NETWORK` で検査スクリプトに渡す。検査スクリプトは LGTM をそのネットワークにつなぐ。ホスト向けの `127.0.0.1` への公開もそのまま残る
 - 送り先は、検査スクリプトが `OTEL_EXPORTER_OTLP_ENDPOINT` に入れて動線のスクリプトに渡す。動線のスクリプトは、その値をアプリのコンテナに環境変数として渡す
-- 送り先の既定は、実行環境で違う。Finch ではコンテナ名（`http://aimf-lgtm:4318`）で届くことを確認した（Finch 1.14.1、macOS）。Apple `container`（1.6.1）ではコンテナ名が引けない（`NXDOMAIN`）ので、検査スクリプトは `container inspect` で求めた IP アドレスを使う。Docker は未検証である。`OTLP_ENDPOINT` を指定すれば、その値を使う
+- 送り先の既定は、実行環境で違う。Finch と Docker ではコンテナ名（`http://aimf-lgtm:4318`）で届くことを確認した（Finch 1.14.1 は macOS、Docker 25.0.18 は Amazon Linux 2023）。Apple `container`（1.6.1）ではコンテナ名が引けない（`NXDOMAIN`）ので、検査スクリプトは `container inspect` で求めた IP アドレスを使う。`OTLP_ENDPOINT` を指定すれば、その値を使う
 - 検査スクリプトは、LGTM の起動を、まず LGTM のログに `are up and running` が出ることで待ち、続けてホストから受け口に届くかを確かめる。ホストから LGTM に届かない環境でも、後者が時間切れになった後に先へ進むので、待てる
 - RUM の検査で、ホストからアプリのポートに届かない場合は、同じネットワークの中の HTTP クライアントのコンテナで取得する
 - アプリのログの出し先が stdout のときは、`"$CLI" logs <アプリのコンテナ>` の stdout だけを `APP_LOG` に受け、stderr は別のファイルに受ける。JVM などは起動時の行を stderr に出すので、混ぜると OBS-6 が FAIL する
@@ -375,6 +384,9 @@ EXPECTED_SPANS=(
 command -v jq >/dev/null 2>&1 || { echo "jq not found"; exit 1; }
 [ "${#EXPECTED_SPANS[@]}" -gt 0 ] || { echo "EXPECTED_SPANS is empty (no check)"; exit 1; }
 
+# LGTM のコンテナが動いているか。実行中の一覧は、Docker と Finch では ps、Apple container では list で出る
+lgtm_running() { { "$CLI" ps 2>/dev/null || "$CLI" list 2>/dev/null; } | grep -qw aimf-lgtm; }
+
 run_paths() {
   "$CLI" rm -f aimf-lgtm >/dev/null 2>&1 || true   # Finch は run -d と --rm を同時に受け付けないので、自分で消す
   rm -rf "$OUT_DIR"; mkdir -p "$OUT_DIR"; chmod 777 "$OUT_DIR"
@@ -385,7 +397,11 @@ run_paths() {
     "$LGTM_IMAGE" --otelcol-config=/etc/aimf/otelcol-file.yaml >/dev/null || exit 1
   trap '"$CLI" rm -f aimf-lgtm >/dev/null 2>&1' EXIT
   # LGTM のログで起動を待つ。ホストから LGTM に届かない環境でも待てる
-  for _ in $(seq 1 120); do "$CLI" logs aimf-lgtm 2>&1 | grep -q 'are up and running' && break; sleep 1; done
+  for _ in $(seq 1 120); do
+    "$CLI" logs aimf-lgtm 2>&1 | grep -q 'are up and running' && break
+    lgtm_running || { echo "LGTM exited during startup. Last lines of its log:"; "$CLI" logs aimf-lgtm 2>&1 | tail -n 20; exit 1; }
+    sleep 1
+  done
   # ホストから受け口に届くなら、受け付けるまでも待つ（届かない環境では時間切れの後に先へ進む）
   for _ in $(seq 1 15); do curl -s -o /dev/null http://127.0.0.1:4318/ && break; sleep 1; done
   local endpoint="${OTLP_ENDPOINT:-http://127.0.0.1:4318}"
@@ -535,7 +551,7 @@ OBSERVABILITY_TESTS=(
 `REQUIRE_OBSERVABILITY=1` にすると、検査が未登録のときに integration ゲートが FAIL する。
 計装を入れた後に検査を外すと、計装の欠落が黙って通るようになるので、外すときは HOLD-3（期待リストの変更）として扱う。
 
-`OBSERVABILITY_TESTS` が空のまま移行が完了していると、`./verify.sh` は全PASSの直後に、観測性が未実施であることを通知する。
+`OBSERVABILITY_TESTS` が空のまま移行が完了していると、`./verify.sh` は全PASSの直後に、オブザーバビリティ整備を残タスクとして通知する。
 通知は FAIL ではなく、終了コードも変わらない。
 検査を登録すると出なくなる。
 手順 1 で「計装しない」と決めた案件でも、通知は出続ける。
@@ -569,6 +585,7 @@ OBSERVABILITY_TESTS=(
 | OBS-7 の FAIL | メトリクスの送信間隔が長く、動線が終わる前に送られていない（`OTEL_METRIC_EXPORT_INTERVAL`）。または HTTP のルートの名前が `EXPECTED_SPANS` と違う |
 | OBS-8 の FAIL | SDK による計装で、メトリクスに具体的な URL や ID を属性として付けている |
 | LGTM の起動に失敗する | ポート 4318 か 3000 の競合、メモリの不足（`-m`）、出力先の書き込み権限、実行環境によるマウントの書き方の違い。前の実行の `aimf-lgtm` が残っている（`"$CLI" rm -f aimf-lgtm` で消す） |
+| `LGTM exited during startup` と出て止まる | LGTM の中のどれかが起動の途中で終了した。続けて出るログの末尾で、どれが終了したかを確かめる。Pyroscope なら、コンテナのネットワークのアドレスがプライベートアドレスの範囲にない可能性がある（手順 4 の「ネットワークのアドレスの範囲」） |
 | golden-path が `no space left on device` で失敗する | コンテナの実行環境のディスクが尽きている。LGTM の起動は通るので、後で作るコンテナで初めて失敗する。手順 4 の「ディスクの空き」で確かめ、消せるものを人に示して止まる（HOLD-6） |
 | アプリをコンテナで動かすと `no telemetry written` になる | 送り先が `127.0.0.1` のまま。`LGTM_NETWORK` を渡し、アプリのコンテナに `OTEL_EXPORTER_OTLP_ENDPOINT` を渡しているかを確かめる。Apple `container` では、コンテナ名ではなく IP アドレスあてにする |
 | 起動はするがファイルが書き出されない | 差分の設定の exporter の名前が、その版の LGTM の既定の設定と食い違っている。起動ログで collector のエラーを確かめる |

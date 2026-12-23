@@ -18,12 +18,13 @@ still Phase 0-4. With the default settings, no gate result changes.
   entirely on one local host. Later Steps (deployment, load testing) are not defined yet.
 - **Acceptance check**: Step 5a completes when OBS-1 to OBS-8 all pass or are waived with an ADR
   (`OBS-WAIVED`). The check script receives telemetry in one local `grafana/otel-lgtm` container and judges
-  the file it writes. Confirmed on Apple `container` and Finch; not verified on Docker or Windows hosts.
+  the file it writes. Confirmed on Apple `container`, Finch and Docker (Linux); not verified on Windows
+  hosts.
 - **`verify.sh`**: the integration gate runs `OBSERVABILITY_TESTS`, and `REQUIRE_OBSERVABILITY=1` fails it
   when none is registered.
 - **Notice after completion**: when a migration is complete and no instrumentation check is registered,
-  `./verify.sh` prints after all-PASS that observability remains, and the Phase 4 completion report lists it
-  as a remaining task. It is not a FAIL and does not change the exit code.
+  `./verify.sh` prints observability setup as a remaining task after all-PASS, and the Phase 4 completion
+  report lists it too. It is not a FAIL and does not change the exit code.
 - **HOLD-8** also covers the optional 4→5 boundary.
 - **Playbooks**: each `verify-snippets.md` gains an "Instrumentation (Phase 5)" section.
 

@@ -715,13 +715,13 @@ migration_complete() {
   [ -z "$(missing_negative_tests)" ]
 }
 
-# When the migration is complete and no instrumentation check is registered, say that observability
-# (Phase 5, optional) remains. This is a notice, not a FAIL: always return 0 so the exit code is unaffected
+# When the migration is complete and no instrumentation check is registered, report observability setup
+# (Phase 5, optional) as a remaining task. This is a notice, not a FAIL: always return 0 so the exit code is unaffected
 observability_notice() {
   [ "${#OBSERVABILITY_TESTS[@]}" -eq 0 ] || return 0
   migration_complete || return 0
-  echo "    ℹ️  The migration is complete. Observability (Phase 5, optional) has not been done."
-  echo "       To take it up, start from skills/migration-observability."
+  echo "    ℹ️  Remaining task: observability setup (Phase 5, optional) has not been done."
+  echo "       The migration is complete. To take it up, start from skills/migration-observability."
 }
 
 # --- Gate 8: Provenance of project information (never let an ⟨inferred⟩ value be a premise) ---

@@ -300,7 +300,7 @@ run_suite() {  # $1=label, $2=template path
     out="$(observability_notice)"; rc=$?
     case "$out" in
       "") echo "hidden rc=$rc" ;;
-      *skills/migration-observability*) echo "shown rc=$rc" ;;
+      *残タスク:*skills/migration-observability*|*"Remaining task:"*skills/migration-observability*) echo "shown rc=$rc" ;;
       *) echo "unexpected rc=$rc: $out" ;;
     esac
   }

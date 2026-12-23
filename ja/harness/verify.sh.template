@@ -691,13 +691,13 @@ migration_complete() {
   [ -z "$(missing_negative_tests)" ]
 }
 
-# 移行が完了していて計装の検査が未登録なら、観測性（Phase 5。任意）が残っていることを知らせる。
+# 移行が完了していて計装の検査が未登録なら、オブザーバビリティ整備（Phase 5。任意）を残タスクとして知らせる。
 # 通知であり FAIL にしない。常に 0 を返し、終了コードに影響させない
 observability_notice() {
   [ "${#OBSERVABILITY_TESTS[@]}" -eq 0 ] || return 0
   migration_complete || return 0
-  echo "    ℹ️  移行は完了している。観測性（Phase 5、任意）は未実施である。"
-  echo "       着手する場合は skills/migration-observability から始める。"
+  echo "    ℹ️  残タスク: オブザーバビリティ整備（Phase 5、任意）が未実施である。"
+  echo "       移行は完了している。着手する場合は skills/migration-observability から始める。"
 }
 
 # --- 第8ゲート: プロジェクト情報の出所（⟨inferred⟩ を前提に使わせない） ---------
