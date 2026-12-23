@@ -31,7 +31,7 @@ description: 検証ゲート（verify.sh）の運用詳細とテスト記録の�
 |--------|------|---------|
 | build | 期待成果物の存在確認（期待リスト方式） | work-plan確定時（初日）に全登録 |
 | smoke | 起動・基本動作（例: CLIの--help、プロセス生存、依存解決。実装例はPlaybookのverify-snippets.md） | **Step 1完了時（必須）** |
-| integration | 連携・E2E動作（02-test/integration/*.sh を呼ぶ）。`REQUIRE_GOLDEN_PATH=1` なら golden-path E2E が必須 | 各Stepで追加 |
+| integration | 連携・E2E動作（02-test/integration/*.sh を呼ぶ）。`REQUIRE_GOLDEN_PATH=1` なら golden-path E2E が必須。`REQUIRE_OBSERVABILITY=1` なら計装の検査（Phase 5。skills/migration-observability）が必須 | 各Stepで追加 |
 | nonfunc | 非機能（opt-in。Phase 1のADR判断で「対象」の場合のみ） | 対象項目確定後 |
 
 ### 第2群: 常時適用（記録と規律）

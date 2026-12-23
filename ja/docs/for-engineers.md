@@ -33,6 +33,7 @@ harness/
 │   ├── migration-adr                ADRドラフト・除外フロー・Phaseゲート
 │   ├── migration-adversarial-review 独立検証（完了宣言・HOLD-1 に限る）
 │   ├── migration-verification       検証ゲート運用
+│   ├── migration-observability      Phase 5 の計装と、ローカルでの計装の検査
 │   ├── migration-session            セッション開始/終了
 │   ├── migration-subtask            サブタスク手順
 │   └── migration-tree-setup         実装ツリー作成・2リポジトリ運用

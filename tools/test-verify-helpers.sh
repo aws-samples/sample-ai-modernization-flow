@@ -272,6 +272,62 @@ run_suite() {  # $1=label, $2=template path
     expect_eq "$label: knowledge warns on a file with no entries at all" \
       "1" "$(printf '%s\n' "$kout" | grep -c '0 entries' || true)"
   fi
+
+  # 9. Observability notice: printed only when the state is equivalent to migration completion and no
+  #    instrumentation check is registered. Each hidden case differs from the shown case in one condition.
+  local nsrc
+  for fn in work_plan_confirmed unaddressed_count missing_negative_tests migration_complete \
+            observability_notice; do
+    nsrc="$(extract_fn "$tpl" "$fn")"
+    if [ -z "$nsrc" ]; then
+      err "$label: cannot extract $fn() from the template"
+      rm -rf "$tmp"
+      return 0
+    fi
+    eval "$nsrc"
+  done
+  WORK_PLAN="$tmp/work-plan.md"
+  notice_reset() {  # the completed state: confirmed plan, zero unaddressed, all records present
+    make_ledger "$ADAPTATION_LEDGER"
+    make_decisions "$DECISIONS_FILE"
+    perl -pi -e 's/^(\| AP-4 .*)未対応 \| \|/$1対応不要 | ADR-1 |/' "$ADAPTATION_LEDGER"
+    echo '<!-- WORK-PLAN-STATUS: CONFIRMED -->' > "$WORK_PLAN"
+    OBSERVABILITY_TESTS=()
+  }
+  # Prints shown/hidden plus the return code, which must stay 0 in every state
+  notice_state() {
+    local out rc
+    out="$(observability_notice)"; rc=$?
+    case "$out" in
+      "") echo "hidden rc=$rc" ;;
+      *skills/migration-observability*) echo "shown rc=$rc" ;;
+      *) echo "unexpected rc=$rc: $out" ;;
+    esac
+  }
+  notice_reset
+  expect_eq "$label: notice is shown when complete with no instrumentation check" \
+    "shown rc=0" "$(notice_state)"
+  OBSERVABILITY_TESTS=("02-test/integration/otel-check.sh")
+  expect_eq "$label: notice is hidden once an instrumentation check is registered" \
+    "hidden rc=0" "$(notice_state)"
+  notice_reset; make_ledger "$ADAPTATION_LEDGER"
+  expect_eq "$label: notice is hidden while unaddressed rows remain" \
+    "hidden rc=0" "$(notice_state)"
+  notice_reset; echo '<!-- WORK-PLAN-STATUS: DRAFT -->' > "$WORK_PLAN"
+  expect_eq "$label: notice is hidden while the work-plan is a draft" \
+    "hidden rc=0" "$(notice_state)"
+  notice_reset; perl -ni -e 'print unless /^\| AP-/' "$ADAPTATION_LEDGER"
+  expect_eq "$label: notice is hidden when the ledger has no real rows" \
+    "hidden rc=0" "$(notice_state)"
+  notice_reset; rm -f "$ADAPTATION_LEDGER"
+  expect_eq "$label: notice is hidden when the ledger does not exist" \
+    "hidden rc=0" "$(notice_state)"
+  notice_reset; perl -ni -e 'print unless /^\| 移行完了宣言 \| 2026/' "$DECISIONS_FILE"
+  expect_eq "$label: notice is hidden without an independent-verification record" \
+    "hidden rc=0" "$(notice_state)"
+  notice_reset; perl -ni -e 'print unless /^\| MP-3 \| 2026/' "$DECISIONS_FILE"
+  expect_eq "$label: notice is hidden when a negative-test record is missing" \
+    "hidden rc=0" "$(notice_state)"
   rm -rf "$tmp"
 }
 

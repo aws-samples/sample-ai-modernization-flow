@@ -44,6 +44,8 @@
 #      ★ smoke must be implemented by the time Step 1 completes (proceeding to Step 2 or beyond while it remains unimplemented is forbidden)
 #   4. Only implement nonfunc if non-functional requirements are in scope
 #      (per the Phase 1 ADR decision), and set RUN_NONFUNC=1
+#   5. Once Phase 5 adds instrumentation, register the instrumentation check in
+#      OBSERVABILITY_TESTS and set REQUIRE_OBSERVABILITY=1 (skills/migration-observability)
 #
 # Principles:
 #   - Enforce "build success ≠ done" mechanically (CP-4)
@@ -111,6 +113,12 @@ FORBIDDEN_SCAN_PATHS=(
 REQUIRE_GOLDEN_PATH="${REQUIRE_GOLDEN_PATH:-0}"
 GOLDEN_PATH_TESTS=(
   # "02-test/integration/e2e-golden-path.sh"
+)
+# Whether registering the instrumentation check (Phase 5, skills/migration-observability) is required.
+# Set it to 1 once instrumentation is in — missing instrumentation raises no exception and no error, so it passes silently without a check
+REQUIRE_OBSERVABILITY="${REQUIRE_OBSERVABILITY:-0}"
+OBSERVABILITY_TESTS=(
+  # "02-test/integration/otel-check.sh"
 )
 # Project-specific information files (on the workspace side; used to check provenance markers).
 # The location depends on the --tool choice, so both are candidates. If neither exists, the check is skipped
@@ -252,7 +260,14 @@ gate_integration() {
     echo "        build/smoke/unit only check that it starts without an exception, so they"
     echo "        cannot detect the silent failure \"no exception, HTTP 200, blank screen\"."
   fi
-  if [ "${#INTEGRATION_TESTS[@]}" -eq 0 ] && [ "${#GOLDEN_PATH_TESTS[@]}" -eq 0 ]; then
+  if [ "$REQUIRE_OBSERVABILITY" = "1" ] && [ "${#OBSERVABILITY_TESTS[@]}" -eq 0 ]; then
+    fail "REQUIRE_OBSERVABILITY=1 but no OBSERVABILITY_TESTS are registered"
+    echo "      → Register the instrumentation acceptance check (OBS-1 to OBS-8)."
+    echo "        Missing instrumentation raises no exception and no error, so without a check it goes undetected"
+    echo "        (skills/migration-observability)."
+  fi
+  if [ "${#INTEGRATION_TESTS[@]}" -eq 0 ] && [ "${#GOLDEN_PATH_TESTS[@]}" -eq 0 ] \
+      && [ "${#OBSERVABILITY_TESTS[@]}" -eq 0 ]; then
     echo "  (No tests registered — add them under 02-test/integration/ in each Step and register here)"
     gate_result "integration"
     return 0
@@ -260,6 +275,10 @@ gate_integration() {
   for t in ${GOLDEN_PATH_TESTS[@]+"${GOLDEN_PATH_TESTS[@]}"}; do
     if [ ! -f "$t" ]; then fail "missing golden-path: $t"; continue; fi
     if bash "$t"; then pass "golden-path: $t"; else fail "golden-path: $t"; fi
+  done
+  for t in ${OBSERVABILITY_TESTS[@]+"${OBSERVABILITY_TESTS[@]}"}; do
+    if [ ! -f "$t" ]; then fail "missing observability test: $t"; continue; fi
+    if bash "$t"; then pass "observability: $t"; else fail "observability: $t"; fi
   done
   for t in ${INTEGRATION_TESTS[@]+"${INTEGRATION_TESTS[@]}"}; do
     if [ ! -f "$t" ]; then fail "missing: $t"; continue; fi
@@ -531,8 +550,7 @@ check_knowledge_file() {
 # also reads as "the detector cannot detect").
 gate_adaptation() {
   echo "=== Gate 7: Adaptation Ledger ==="
-  local pop rows missing_evidence missing_reason unaddressed indep
-  local covered missing_negative p
+  local pop rows missing_evidence missing_reason unaddressed indep missing_negative
   if [ ! -f "$ADAPTATION_LEDGER" ]; then
     if work_plan_confirmed; then
       fail "adaptation ledger not found: $ADAPTATION_LEDGER"
@@ -588,7 +606,7 @@ gate_adaptation() {
   fi
 
   # Report the unaddressed count. Mid-Phase 3 it is naturally non-zero, so this is not a FAIL
-  unaddressed="$(ledger_rows | awk -F'|' '{ d=$6; gsub(/^[ \t]+|[ \t]+$/,"",d); if (d ~ /(未対応|unaddressed)/) c++ } END { print c+0 }')"
+  unaddressed="$(unaddressed_count)"
   echo "  ℹ️  unaddressed: $unaddressed / ${rows} (Phase 4 requires zero)"
 
   # Zero unaddressed amounts to declaring completion; require the independent and negative-test records
@@ -605,14 +623,7 @@ gate_adaptation() {
     # Negative tests for the detectors (CP-13). Before "zero findings" becomes the basis for
     # "addressed", make the detector prove it can detect. Only addressed / replaced rows are in
     # scope (not_required rows are already bound by the mandatory reason).
-    covered=" $(negative_test_ids | tr '\n' ' ')"
-    missing_negative=""
-    for p in $(ledger_detector_ids); do
-      case "$covered" in
-        *" $p "*) ;;
-        *) missing_negative="$missing_negative $p" ;;
-      esac
-    done
+    missing_negative="$(missing_negative_tests)"
     if [ -n "$missing_negative" ]; then
       fail "unaddressed count is zero but these ledger rows have no NEGATIVE-TEST record:$missing_negative"
       echo "      → \"Zero findings\" reads as \"none exist\" AND as \"the detector cannot detect\" (CP-13)."
@@ -674,6 +685,43 @@ negative_test_ids() {
       p=$2; gsub(/[^A-Za-z0-9-]/,"",p)
       if (p ~ /^(MP|AP)-[0-9]+$/) print p
     }' | sort -u
+}
+
+# Print the number of unaddressed rows in the adaptation ledger
+unaddressed_count() {
+  ledger_rows | awk -F'|' '{ d=$6; gsub(/^[ \t]+|[ \t]+$/,"",d); if (d ~ /(未対応|unaddressed)/) c++ } END { print c+0 }'
+}
+
+# Print the ledger row IDs without a negative-test record, space separated (CP-13. Empty when all are present)
+missing_negative_tests() {
+  local covered p
+  covered=" $(negative_test_ids | tr '\n' ' ')"
+  for p in $(ledger_detector_ids); do
+    case "$covered" in
+      *" $p "*) ;;
+      *) printf ' %s' "$p" ;;
+    esac
+  done
+}
+
+# Is the state equivalent to migration completion? This is the condition gate_adaptation treats as the
+# completion declaration (real rows, zero unaddressed, independent-verification and negative-test
+# records present), plus a confirmed work-plan
+migration_complete() {
+  work_plan_confirmed || return 1
+  [ "$(ledger_rows | wc -l | tr -d ' ')" -gt 0 ] || return 1
+  [ "$(unaddressed_count)" -eq 0 ] || return 1
+  [ "$(independent_verification_rows | wc -l | tr -d ' ')" -gt 0 ] || return 1
+  [ -z "$(missing_negative_tests)" ]
+}
+
+# When the migration is complete and no instrumentation check is registered, say that observability
+# (Phase 5, optional) remains. This is a notice, not a FAIL: always return 0 so the exit code is unaffected
+observability_notice() {
+  [ "${#OBSERVABILITY_TESTS[@]}" -eq 0 ] || return 0
+  migration_complete || return 0
+  echo "    ℹ️  The migration is complete. Observability (Phase 5, optional) has not been done."
+  echo "       To take it up, start from skills/migration-observability."
 }
 
 # --- Gate 8: Provenance of project information (never let an ⟨inferred⟩ value be a premise) ---
@@ -806,7 +854,7 @@ do_status() {
   else
     echo "  work-plan: DRAFT ($WORK_PLAN) → build/smoke/integration/nonfunc are not applicable"
   fi
-  echo "  expected list: ${#EXPECTED_ARTIFACTS[@]} item(s) / integration: ${#INTEGRATION_TESTS[@]} item(s)"
+  echo "  expected list: ${#EXPECTED_ARTIFACTS[@]} item(s) / integration: ${#INTEGRATION_TESTS[@]} item(s) / observability: ${#OBSERVABILITY_TESTS[@]} item(s)"
   if assessment_applicable; then
     echo "  assessment: applicable (analysis runs recorded → runs automatically at the end of all)"
   else
@@ -1030,6 +1078,7 @@ case "${1:-all}" in
     if assessment_applicable; then do_assessment; fi
     echo ""
     echo "=== ALL VERIFICATION GATES PASSED (substantive: ${SUBSTANTIVE_GATES} gates / ${TOTAL_CHECKS} checks, not-applicable: ${NA_GATES} gates) ==="
+    observability_notice
     if [ "$NA_GATES" -gt 0 ]; then
       echo "    ⚠️  Some gates were not applicable. Report the substantive counts above, not 'all gates PASS'."
     fi

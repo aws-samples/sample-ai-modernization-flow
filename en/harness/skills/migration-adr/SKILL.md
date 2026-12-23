@@ -59,7 +59,7 @@ Exceptions and principles:
 
 ## HOLD-8: Standard Phase-Gate Confirmation
 
-Hold at Phase boundaries (0a→0b→1→2→3→4) and present the following:
+Hold at Phase boundaries (0a→0b→1→2→3→4, and the optional 4→5) and present the following:
 
 1. **Result of checking against the Phase completion criteria checklist** (completion criteria from analysis-procedure / work-plan)
 2. **Surfacing implicit decisions**: Self-check whether "anything was implicitly decided during this Phase (a decision not recorded as an ADR)".
@@ -82,6 +82,10 @@ Hold at Phase boundaries (0a→0b→1→2→3→4) and present the following:
    rows (**state the count and the IDs in the report**).
    For either record, "it was done" alone is a violation (write what you broke and what came out /
    the verification scope)
+7. **Observability as a remaining task** (only when Phase 4 completes): when the user does not proceed to
+   Phase 5 (Operational verification, optional), list "Observability (Phase 5, optional): not done. Start from
+   skills/migration-observability" under the remaining tasks in the completion report.
+   It is not a Phase 4 completion criterion, so do not hold back completion because of it
 
 ## Criteria for Whether Something Warrants an ADR (HOLD-7)
 

@@ -33,6 +33,7 @@ harness/
 │   ├── migration-adr/           #   ADR drafting, exclusion flow, standard Phase-gate confirmation
 │   ├── migration-adversarial-review/ # Independent verification (context isolation; limited to the completion declaration and the HOLD-1 feature exclusion)
 │   ├── migration-verification/  #   Verification gate operation, test recording
+│   ├── migration-observability/ #   Phase 5 instrumentation and the local instrumentation check
 │   ├── migration-session/       #   Session start/end procedure
 │   └── migration-tree-setup/    #   modernized tree creation, two-repository operation
 ├── templates/                   # Project scaffolding (copied by install.sh)
