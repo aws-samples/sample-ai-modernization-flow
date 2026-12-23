@@ -316,3 +316,44 @@ DIAG_SCAN_PATHS=(
 `repo-sync` ゲートは**全ツリーを検査する**。片方だけコミットした状態は FAIL になる。
 `DIAG_SCAN_PATHS` は**全ツリーに共通で適用される**ため、ツリーごとにディレクトリ構成が違う場合は
 和集合を書く（存在しないパスは無視される）。
+
+## 9. 計装（Phase 5）
+
+手順の全体は harness の skills/migration-observability を参照。ここには .NET 固有の付け方だけを書く。
+
+### 自動計装（アプリのコードを変えない）
+
+OpenTelemetry .NET の自動計装を使う。Linux ではインストーラを実行し、同じシェルで
+`instrument.sh` を読み込んでからアプリを起動する。
+
+```bash
+# 版を固定する。インストーラは既定で GitHub CLI を使ってリリースと成果物の証明を検証する
+VERSION="<固定した版>" sh ./otel-dotnet-auto-install.sh
+chmod +x "$HOME/.otel-dotnet-auto/instrument.sh"
+. "$HOME/.otel-dotnet-auto/instrument.sh"
+
+export OTEL_SERVICE_NAME="<service.name>"
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://127.0.0.1:4318"
+export OTEL_EXPORTER_OTLP_PROTOCOL="http/protobuf"
+```
+
+`instrument.sh` の効果は読み込んだシェルのセッションだけに及ぶ。検査スクリプトの中で読み込む。
+
+### SDK による計装（アプリのコードを変える）
+
+自動計装を使えない場合は、SDK の NuGet パッケージを追加し、ホストの構成で初期化する。
+追加するパッケージ名と版は公式文書で確かめ、ADR に書く（HOLD-7）。
+
+### テストホスト型の golden-path での注意
+
+§4 のテストホスト型の統合テストでは、アプリはテストのプロセスの中で動く。
+そのため、計装はテストのプロセスに付き、`service.name` やスパンの出方が実際の起動と違う可能性がある。
+計装の検査では、§3 の smoke と同じようにアプリを実際に起動し、その URL に golden-path の操作を流す形を検討する。
+どちらの形で検査したかを test-results に記録する。
+
+### 否定テストと RUM
+
+否定テストでは `instrument.sh` を読み込まずに流し、検査が FAIL することを確かめる。
+
+CloudWatch RUM のスニペットは `_Layout.cshtml` などの共通レイアウトに1か所だけ置き、
+設定値（App monitor の ID）があるときだけ描画する。

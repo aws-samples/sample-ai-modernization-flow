@@ -289,3 +289,44 @@ DIAG_SCAN_PATHS=(
 ```
 
 The `repo-sync` gate **checks all trees**. A state where only one tree has been committed will FAIL. `DIAG_SCAN_PATHS` **applies uniformly across all trees**, so if directory layouts differ between trees, write the union (non-existent paths are silently ignored).
+
+## 9. Instrumentation (Phase 5)
+
+See the harness's skills/migration-observability for the whole procedure. Only the .NET-specific way of attaching it is written here.
+
+### Automatic instrumentation (the app's code does not change)
+
+Use OpenTelemetry .NET automatic instrumentation. On Linux, run the installer, then source
+`instrument.sh` in the same shell before starting the app.
+
+```bash
+# Pin the version. By default the installer uses the GitHub CLI to verify the release and the artifact attestation
+VERSION="<pinned version>" sh ./otel-dotnet-auto-install.sh
+chmod +x "$HOME/.otel-dotnet-auto/instrument.sh"
+. "$HOME/.otel-dotnet-auto/instrument.sh"
+
+export OTEL_SERVICE_NAME="<service.name>"
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://127.0.0.1:4318"
+export OTEL_EXPORTER_OTLP_PROTOCOL="http/protobuf"
+```
+
+The effect of `instrument.sh` is limited to the shell session that sourced it. Source it inside the check script.
+
+### SDK instrumentation (the app's code changes)
+
+When automatic instrumentation cannot be used, add the SDK's NuGet packages and initialize them in the host configuration.
+Confirm the package names and versions to add against the official docs, and write them in the ADR (HOLD-7).
+
+### A caution for the test-host golden path
+
+In the test-host integration tests of §4, the app runs inside the test process.
+The instrumentation therefore attaches to the test process, and `service.name` and the emitted spans may differ from a real launch.
+For the instrumentation check, consider actually starting the app as in the smoke gate of §3 and driving the golden-path operations against its URL.
+Record in test-results which form the check used.
+
+### Negative test and RUM
+
+For the negative test, run without sourcing `instrument.sh` and confirm the check FAILs.
+
+Put the CloudWatch RUM snippet in exactly one place, the shared layout such as `_Layout.cshtml`,
+and render it only when its configuration (the App monitor ID) is set.

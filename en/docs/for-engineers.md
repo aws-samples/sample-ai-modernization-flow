@@ -35,6 +35,7 @@ harness/
 │   ├── migration-adr                ADR drafts, exclusion flow, Phase gates
 │   ├── migration-adversarial-review independent verification (completion declaration / HOLD-1 only)
 │   ├── migration-verification       operating the verification gates
+│   ├── migration-observability      instrumentation for Phase 5 and its local check
 │   ├── migration-session            session start/end
 │   ├── migration-subtask            subtask procedure
 │   └── migration-tree-setup         creating the modernized tree, two-repository operation

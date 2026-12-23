@@ -145,3 +145,95 @@ nonfunc_gc() {
   # Compare against 02-test/test-results/baseline/
 }
 ```
+
+## Instrumentation (Phase 5)
+
+See the harness's skills/migration-observability for the whole procedure. Only the Java-specific way of attaching it is written here.
+
+Automatic instrumentation uses the OpenTelemetry Java agent. The app's code does not change.
+
+```bash
+# Keep the agent jar outside the project, pin its version, and record it in the ADR
+export OTEL_JAVAAGENT="${OTEL_JAVAAGENT:-$HOME/.otel/opentelemetry-javaagent.jar}"
+export OTEL_SERVICE_NAME="<service.name>"
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://127.0.0.1:4318"
+export OTEL_EXPORTER_OTLP_PROTOCOL="http/protobuf"
+# Attach it to the JVM that runs the app (e.g. java -javaagent:"$OTEL_JAVAAGENT" -jar app.jar)
+```
+
+**Attach the agent only to the JVM that runs the app.** Passing it through `JAVA_TOOL_OPTIONS`
+attaches it to every JVM started from that shell (Maven itself, the test JVMs), so spans from the
+build and the test client mix in under the same `service.name`. When the golden path starts the app
+in the same JVM as Maven through a container plugin, either start the app in a separate JVM just for
+the instrumentation check, or narrow the checked span names to the app's own (HTTP routes, and so on).
+
+An example launched through a container plugin (the form confirmed with Apache Roller's `mvn jetty:run`).
+Pass the agent only in `MAVEN_OPTS` of the Maven that starts the app, not to the Maven that runs the tests.
+In this form, only spans with the `OTEL_SERVICE_NAME` arrived, and no spans from the test JVM mixed in.
+On the other hand, with jetty:run the app runs in the same JVM as Maven, so the console check in step 3 of the skill also sees the test harness's output (with Apache Roller, 9 stack-trace lines from `DerbyLifeCycle`, which stops the test Derby, mixed in).
+That is not the app's log, so exclude it from the check.
+
+```bash
+# Attach only to the app (jetty:run) JVM. With NO_AGENT=1 it is not attached (negative test)
+agent=""; [ "${NO_AGENT:-0}" != "1" ] && agent="-javaagent:$OTEL_JAVAAGENT"
+( cd "$MODERNIZED" && MAVEN_OPTS="$agent" exec mvn -B -q jetty:run ) > jetty-run.log 2>&1 &
+# Do not pass MAVEN_OPTS to the Maven that runs the tests
+( cd "$MODERNIZED/<E2E module>" && env -u MAVEN_OPTS mvn -B -q verify )
+```
+
+For the negative test, run with `NO_AGENT=1` to drop `-javaagent`, and confirm that the golden path passes while the check FAILs.
+
+An example of launching the app in a container (step 4 of the skill, "When the app runs in a container").
+Do not bake the agent jar into the image; mount it read-only into the runtime container and attach it with `JAVA_TOOL_OPTIONS`.
+On the host, `JAVA_TOOL_OPTIONS` attaches the agent to every JVM started from that shell, but the only JVM inside the container is the app, so spans from build or test JVMs do not mix in.
+This form was confirmed by running a Spring Boot app migrated from JPetStore on Finch 1.14.1 (macOS).
+The command below is an example whose details (how mounts and environment variables are written) were not confirmed exactly as written, so confirm them in the documentation of the runtime you use.
+
+```bash
+# Do not attach when NO_AGENT=1 (negative test)
+agent_opts=()
+[ "${NO_AGENT:-0}" != "1" ] && agent_opts=(--mount "type=bind,source=$OTEL_JAVAAGENT,target=/otel/agent.jar,readonly" \
+  -e JAVA_TOOL_OPTIONS=-javaagent:/otel/agent.jar)
+# Pass the OTEL_* values the check script exported as they are (-e without a value passes the host's value)
+"$CONTAINER_CLI" run -d --name app --network "$LGTM_NETWORK" -p 127.0.0.1:8080:8080 ${agent_opts[@]+"${agent_opts[@]}"} \
+  -e OTEL_SERVICE_NAME -e OTEL_EXPORTER_OTLP_ENDPOINT -e OTEL_EXPORTER_OTLP_PROTOCOL -e OTEL_METRIC_EXPORT_INTERVAL \
+  "<app image>"
+# After running the paths, capture only stdout into APP_LOG and stderr into a separate file
+# The JVM's startup lines (Picked up JAVA_TOOL_OPTIONS and so on) go to stderr, so mixing them makes OBS-6 fail
+"$CONTAINER_CLI" logs app > "$APP_LOG" 2> app-stderr.log
+```
+
+Make the app's log JSON Lines (OBS-6).
+When Spring Boot's structured logging is available, make it the first choice.
+Adding `logging.structured.format.console=logstash` to `application.properties` is all it takes, with no added dependency (to log to a file, use `logging.structured.format.file`; besides `logstash`, the formats are `ecs` and `gelf`).
+According to the Spring Boot documentation, all three formats add every MDC value to the JSON, so the `trace_id` and `span_id` the agent puts into the MDC also come out as fields.
+With a Spring Boot 4.1.2 app migrated from JPetStore, this one line made OBS-6 pass.
+Structured logging arrived in Spring Boot 3.4 ( https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-3.4-Release-Notes ).
+
+When Spring Boot is not used, or log4j2 is configured directly, use log4j2's `JsonTemplateLayout` and emit as fields the `trace_id` and `span_id`
+the agent puts into the MDC (ThreadContext). The `log4j-layout-template-json` dependency is required.
+When something reads the existing text log (a test, for example), decide whether to replace it or add a separate file by following step 3 of the skill (with Apache Roller, both were tried: adding a separate file, and replacing `roller.log` and making the reading tests read JSON).
+
+```xml
+<!-- dependency (pom.xml): org.apache.logging.log4j:log4j-layout-template-json (same version as log4j2) -->
+<File name="appJson" fileName="${logging.dir}/app.jsonl">
+    <JsonTemplateLayout>
+        <EventTemplateAdditionalField key="trace_id" format="JSON" value='{"$resolver": "mdc", "key": "trace_id"}'/>
+        <EventTemplateAdditionalField key="span_id" format="JSON" value='{"$resolver": "mdc", "key": "span_id"}'/>
+    </JsonTemplateLayout>
+</File>
+```
+
+With Logback, the agent puts fields of the same names into the MDC. Confirm the choice of JSON encoder in Logback's own documentation.
+
+When the JPA implementation is EclipseLink, confirm the following two points (both observed with Apache Roller).
+
+- Set `eclipselink.logging.exceptions=true` explicitly.
+  Without it, EclipseLink's SLF4J logger passes the exception as a string rather than as an object, so the log carries no `exception.type` and OBS-5 fails.
+  With Roller, the count in the OBS-5 verdict was 0 and FAILed when it was unset, and became 11 and PASSed with true.
+  The Javadoc gives the default as true, which disagrees with this observation
+- EclipseLink's log (the `eclipselink.logging.*` loggers) may not match the logger settings in log4j2.xml and appear only on the console.
+  If the check in step 3 finds this, route those loggers to the same destination in log4j2.xml
+
+Put the CloudWatch RUM snippet in exactly one place, the shared layout (JSP / Thymeleaf and the like),
+and render it only when its configuration (the App monitor ID) is set.

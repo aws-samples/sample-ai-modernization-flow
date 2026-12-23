@@ -30,6 +30,7 @@ harness/
 │   ├── migration-adr/           #   ADRドラフト・除外フロー・Phaseゲート定型確認
 │   ├── migration-adversarial-review/ # 独立検証（コンテキスト隔離。完了宣言と HOLD-1 の機能除外に限る）
 │   ├── migration-verification/  #   検証ゲート運用・テスト記録
+│   ├── migration-observability/ #   Phase 5 の計装と、ローカルでの計装の検査
 │   ├── migration-session/       #   セッション開始/終了手順
 │   └── migration-tree-setup/    #   実装ツリー作成・2リポジトリ運用
 ├── templates/                   # プロジェクト雛形（install.shがコピー）

@@ -78,7 +78,7 @@ criteria on your own judgment:
 | HOLD-5 | A substantial chunk of additional work not in the work-plan arises | A proposal of "Start subtask: \<taskname\>" |
 | HOLD-6 | A destructive operation, a change to a shared environment, or **stopping a long-running job (analysis, build) that is in flight** | The action and its scope of impact (ask the user to run it manually) |
 | HOLD-7 | An ADR-equivalent design decision (a choice that imposes a lasting constraint going forward) | ADR draft (lightweight stop protocol) |
-| HOLD-8 | Crossing a Phase boundary (0a→0b→1→2→3→4) | Phase completion criteria check + standard Phase-gate confirmation + the LL/CP/DP inventory review result + the result of the **detector negative tests** (CP-13. Independent verification is **limited to the migration completion declaration and the HOLD-1 feature exclusion**; skills/migration-adversarial-review) |
+| HOLD-8 | Crossing a Phase boundary (0a→0b→1→2→3→4, and the optional 4→5) | Phase completion criteria check + standard Phase-gate confirmation + the LL/CP/DP inventory review result + the result of the **detector negative tests** (CP-13. Independent verification is **limited to the migration completion declaration and the HOLD-1 feature exclusion**; skills/migration-adversarial-review) |
 
 - **When the interpretation of an instruction extends to an irreversible or high-cost operation,
   confirm the interpretation before acting.** "Do not use the result" does not mean "you may stop the

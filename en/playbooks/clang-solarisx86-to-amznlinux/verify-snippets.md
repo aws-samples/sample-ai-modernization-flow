@@ -129,3 +129,18 @@ nonfunc_perf() {
   # Compare against measured values in 02-test/test-results/baseline/
 }
 ```
+
+## Instrumentation (Phase 5)
+
+See the harness's skills/migration-observability for the whole procedure.
+
+C is not in the list of official OpenTelemetry language implementations (C++ is). In this domain,
+the instrumentation-approach decision (HOLD-7) therefore picks one of the following, and the ADR keeps the reason.
+
+| Option | What it is | Caution |
+|-------|------|------|
+| Use the C++ SDK | Write a thin C-callable wrapper in C++ that initializes the SDK and creates spans | The C++ toolchain and the SDK dependency join the build system. It is a change to the app's code, so show the diff and get approval |
+| No instrumentation | Do not check spans; observe through logs and process statistics (CPU, memory, file descriptors) | Leave `REQUIRE_OBSERVABILITY` at 0, and write the reason in the ADR |
+
+CLI / daemon programs serve no pages, so CloudWatch RUM is not applicable (record the reason in the worklog).
+The path the instrumentation check drives is the "start -> handle a request -> exit cleanly" integration from the "Mechanical detection of lost functionality" section.

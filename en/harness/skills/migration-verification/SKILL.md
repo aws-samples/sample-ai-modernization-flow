@@ -33,7 +33,7 @@ On an engagement that will proceed to migration ("Assessment only" = `no` in `mi
 |--------|------|---------|
 | build | Confirms existence of expected deliverables (expected-list approach) | Registered fully at work-plan finalization (day one) |
 | smoke | Startup and basic behavior (e.g., CLI --help, process liveness, dependency resolution. See Playbook's verify-snippets.md for implementation examples) | **At Step 1 completion (mandatory)** |
-| integration | Integration/E2E behavior (invokes 02-test/integration/*.sh). With `REQUIRE_GOLDEN_PATH=1`, a golden-path E2E is mandatory | Added at each Step |
+| integration | Integration/E2E behavior (invokes 02-test/integration/*.sh). With `REQUIRE_GOLDEN_PATH=1`, a golden-path E2E is mandatory. With `REQUIRE_OBSERVABILITY=1`, the instrumentation check (Phase 5, skills/migration-observability) is mandatory | Added at each Step |
 | nonfunc | Non-functional (opt-in. Only when Phase 1's ADR decision marks it "in scope") | After the in-scope items are finalized |
 
 ### Group 2: always applying (records and discipline)

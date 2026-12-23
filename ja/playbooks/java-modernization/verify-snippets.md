@@ -143,3 +143,95 @@ nonfunc_gc() {
   # 02-test/test-results/baseline/ と比較
 }
 ```
+
+## 計装（Phase 5）
+
+手順の全体は harness の skills/migration-observability を参照。ここには Java 固有の付け方だけを書く。
+
+自動計装は OpenTelemetry の Java エージェントを使う。アプリのコードは変えない。
+
+```bash
+# エージェントの jar はプロジェクトの外に置き、版を固定して ADR に記録する
+export OTEL_JAVAAGENT="${OTEL_JAVAAGENT:-$HOME/.otel/opentelemetry-javaagent.jar}"
+export OTEL_SERVICE_NAME="<service.name>"
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://127.0.0.1:4318"
+export OTEL_EXPORTER_OTLP_PROTOCOL="http/protobuf"
+# アプリを起動する JVM に付ける（例: java -javaagent:"$OTEL_JAVAAGENT" -jar app.jar）
+```
+
+**エージェントは、アプリを動かす JVM だけに付ける。** `JAVA_TOOL_OPTIONS` で渡すと、
+そのシェルから起動するすべての JVM（Maven 本体、テストの JVM）に付くため、ビルドやテストクライアントの
+スパンが同じ `service.name` で混ざる。golden-path がコンテナプラグインでアプリを Maven と同じ JVM で
+起動する構成では、計装の検査のときだけアプリを別の JVM で起動するか、検査するスパン名を
+アプリ側のもの（HTTP のルートなど）に絞る。
+
+コンテナプラグインで起動する例（Apache Roller の `mvn jetty:run` で確かめた形）。
+エージェントは、アプリを起動する Maven の `MAVEN_OPTS` にだけ渡し、テストを流す Maven には渡さない。
+この形で、届いたスパンは `OTEL_SERVICE_NAME` のものだけになり、テストの JVM のスパンは混ざらなかった。
+一方で、jetty:run ではアプリが Maven と同じ JVM で動くので、skill の手順 3 のコンソールの確認では、テスト用のハーネスの出力も混ざる（Apache Roller では、テスト用の Derby を止める `DerbyLifeCycle` のスタックトレース 9 行が混ざった）。
+これはアプリのログではないので、確認の対象から外す。
+
+```bash
+# アプリ（jetty:run）の JVM にだけ付ける。NO_AGENT=1 のときは付けない（否定テスト）
+agent=""; [ "${NO_AGENT:-0}" != "1" ] && agent="-javaagent:$OTEL_JAVAAGENT"
+( cd "$MODERNIZED" && MAVEN_OPTS="$agent" exec mvn -B -q jetty:run ) > jetty-run.log 2>&1 &
+# テスト側の Maven には MAVEN_OPTS を渡さない
+( cd "$MODERNIZED/<E2E のモジュール>" && env -u MAVEN_OPTS mvn -B -q verify )
+```
+
+否定テストでは `NO_AGENT=1` で `-javaagent` を外して流し、golden-path は通るのに検査が FAIL することを確かめる。
+
+アプリをコンテナで起動する例（skill の手順 4「アプリをコンテナで動かす場合」）。
+エージェントの jar はイメージに入れず、実行用のコンテナに読み取り専用でマウントし、`JAVA_TOOL_OPTIONS` で付ける。
+ホストで `JAVA_TOOL_OPTIONS` を使うと、そのシェルから起動するすべての JVM に付いてしまうが、コンテナの中の JVM はアプリだけなので、ビルドやテストの JVM のスパンは混ざらない。
+この形は、JPetStore を移行した Spring Boot のアプリを Finch 1.14.1（macOS）で動かして確かめた。
+下のコマンドは例であり、細部（マウントや環境変数の書き方）はこのとおりの形では確かめていないので、使う実行環境の文書で確かめる。
+
+```bash
+# NO_AGENT=1 のときは付けない（否定テスト）
+agent_opts=()
+[ "${NO_AGENT:-0}" != "1" ] && agent_opts=(--mount "type=bind,source=$OTEL_JAVAAGENT,target=/otel/agent.jar,readonly" \
+  -e JAVA_TOOL_OPTIONS=-javaagent:/otel/agent.jar)
+# 送り先などの OTEL_* は、検査スクリプトが export した値をそのまま渡す（-e に値を書かないと、ホストの値が渡る）
+"$CONTAINER_CLI" run -d --name app --network "$LGTM_NETWORK" -p 127.0.0.1:8080:8080 ${agent_opts[@]+"${agent_opts[@]}"} \
+  -e OTEL_SERVICE_NAME -e OTEL_EXPORTER_OTLP_ENDPOINT -e OTEL_EXPORTER_OTLP_PROTOCOL -e OTEL_METRIC_EXPORT_INTERVAL \
+  "<アプリのイメージ>"
+# 動線を流した後に、stdout だけを APP_LOG に受け、stderr は別のファイルに受ける
+# JVM の起動時の行（Picked up JAVA_TOOL_OPTIONS など）は stderr に出るので、混ぜると OBS-6 が FAIL する
+"$CONTAINER_CLI" logs app > "$APP_LOG" 2> app-stderr.log
+```
+
+アプリのログを JSON Lines にする（OBS-6）。
+Spring Boot の構造化ログが使えるなら、それを第一の選択肢にする。
+`application.properties` に `logging.structured.format.console=logstash` を足すだけで済み、依存の追加は要らない（ファイルに出す場合は `logging.structured.format.file`。形式は `logstash` のほかに `ecs` と `gelf` がある）。
+Spring Boot の文書によると、この3つの形式はどれも MDC の値をすべて JSON に入れるので、エージェントが MDC に入れる `trace_id` と `span_id` も欄として出る。
+JPetStore を移行した Spring Boot 4.1.2 のアプリでは、この1行で OBS-6 が PASS した。
+構造化ログは Spring Boot 3.4 で入った（ https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-3.4-Release-Notes ）。
+
+Spring Boot を使わない場合や、log4j2 を直接設定している場合は、log4j2 の `JsonTemplateLayout` を使い、エージェントが MDC（ThreadContext）に入れる
+`trace_id` と `span_id` を欄として出す。依存の `log4j-layout-template-json` が必要である。
+既存のテキストのログを読む処理（テストなど）があるときに、置き換えるか別のファイルとして足すかは、skill の手順 3 に従って決める（Apache Roller では、別のファイルとして足す形と、`roller.log` を置き換えて読む側のテストを JSON に対応させる形の両方を試した）。
+
+```xml
+<!-- 依存（pom.xml）: org.apache.logging.log4j:log4j-layout-template-json（log4j2 と同じ版） -->
+<File name="appJson" fileName="${logging.dir}/app.jsonl">
+    <JsonTemplateLayout>
+        <EventTemplateAdditionalField key="trace_id" format="JSON" value='{"$resolver": "mdc", "key": "trace_id"}'/>
+        <EventTemplateAdditionalField key="span_id" format="JSON" value='{"$resolver": "mdc", "key": "span_id"}'/>
+    </JsonTemplateLayout>
+</File>
+```
+
+Logback を使う場合も、エージェントは MDC に同じ名前の欄を入れる。JSON のエンコーダーの選び方は Logback 側の文書で確かめる。
+
+JPA の実装に EclipseLink を使う場合は、次の2点を確かめる（どちらも Apache Roller で観測した）。
+
+- `eclipselink.logging.exceptions=true` を明示する。
+  明示しないと、EclipseLink の SLF4J のロガーは例外をオブジェクトではなく文字列だけで渡すので、ログに `exception.type` が付かず、OBS-5 が FAIL する。
+  Roller では、OBS-5 の判定の件数が未設定では 0 件で FAIL し、true にすると 11 件になって PASS した。
+  Javadoc では既定値が true とされているが、この観測とは食い違う
+- EclipseLink のログ（`eclipselink.logging.*` の logger）が、log4j2.xml の logger の設定に当てはまらず、コンソールにだけ出ることがある。
+  手順 3 の確認で見つかったら、log4j2.xml でその logger を同じ出し先にまとめる
+
+CloudWatch RUM のスニペットは、JSP / Thymeleaf などの共通レイアウトに1か所だけ置き、
+設定値（App monitor の ID）があるときだけ描画する。

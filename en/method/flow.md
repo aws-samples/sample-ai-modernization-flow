@@ -136,7 +136,31 @@ Phase 4: Final verification
      (convert them into a machine-runnable check and freeze them)
   → ★ Return the new perspectives you encountered to the Playbook's perspective table (CP-11. Do not let them end with the project)
   → If extra work is needed, do it via "Start subtask: <taskname>"
+  → When not proceeding to Phase 5, list observability setup (Phase 5, optional) as a remaining task
+     in the completion report. The migration is complete without it (./verify.sh prints the same notice right after all-PASS)
 ```
+
+```
+Phase 5: Operational verification (optional. After Phase 4 completes, run the migrated app and observe its internal state)
+  → Step 5a Instrumentation (skills/migration-observability): this Step is self-contained on a single local host
+      → ★ Decide the instrumentation approach (automatic / SDK / none. Record it as an ADR. HOLD-7)
+      → ★ Decide whether CloudWatch RUM applies (only apps that serve pages. The snippet renders only
+         when its configuration is set)
+      → ★ Make the app's log JSON Lines with trace_id and span_id (a change to the app's configuration; get approval)
+      → Drive the golden path and the error path, and judge the telemetry a local collector wrote to a file
+         and the app's log with the instrumentation acceptance check (OBS-1 to OBS-8: spans, span links, logs,
+         log-trace correlation, exception logging, JSON Lines, request RED, metric attributes).
+         No item relies on a person checking by eye. Record the negative tests (CP-13)
+      → Register the check in OBSERVABILITY_TESTS and set REQUIRE_OBSERVABILITY=1
+      → On a FAIL, the AI classifies the cause, opens a ledger row, and fixes or stops depending on the class.
+         Waivers are recorded per item with OBS-WAIVED (a person decides)
+      → Completion criteria: OBS-1 to OBS-8 are all PASS or WAIVED. Then move on to the later Steps
+  → Later Steps (not yet defined: selecting CUJs, deploying to an AWS PoC environment, load testing) are added separately
+  == Phase gate (Tier 2 = HOLD) ==
+```
+
+Phase 5 is optional, and completing Phase 4 remains the exit point for "completing the migration" (see "Three Exit Points" below).
+When referring to the core migration flow, write Phase 0-4.
 
 **Follow-on tasks after Phase 4 (out of scope for this flow, for reference only):**
 Designing and building the deployment environment (architecture design → automated review → IaC

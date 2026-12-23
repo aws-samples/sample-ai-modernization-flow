@@ -42,6 +42,8 @@
 #      ★ smoke は Step 1 完了時に実装必須（未実装のまま Step 2 以降に進むのは禁止）
 #   4. 非機能を対象とした場合（Phase 1 の ADR 判断）のみ nonfunc を実装し、
 #      RUN_NONFUNC=1 にする
+#   5. Phase 5 で計装を入れたら、計装の検査を OBSERVABILITY_TESTS に登録し、
+#      REQUIRE_OBSERVABILITY=1 にする（skills/migration-observability）
 #
 # 原則:
 #   - 「ビルド成功 ≠ 完了」を仕組みで強制する（CP-4）
@@ -105,6 +107,12 @@ FORBIDDEN_SCAN_PATHS=(
 REQUIRE_GOLDEN_PATH="${REQUIRE_GOLDEN_PATH:-0}"
 GOLDEN_PATH_TESTS=(
   # "02-test/integration/e2e-golden-path.sh"
+)
+# 計装の検査（Phase 5。skills/migration-observability）の登録を必須にするか。
+# 計装を入れたら 1 にする — 計装の欠落は例外もエラーも出さないので、検査を外すと黙って通る
+REQUIRE_OBSERVABILITY="${REQUIRE_OBSERVABILITY:-0}"
+OBSERVABILITY_TESTS=(
+  # "02-test/integration/otel-check.sh"
 )
 # プロジェクト固有情報のファイル（ワークスペース側。出所マーカーの検査に使う）
 # --tool の選択により配置先が変わるため両方を候補にする。どちらも無ければ検査をスキップする
@@ -243,7 +251,14 @@ gate_integration() {
     echo "        build/smoke/unit は「起動して例外が出ないこと」しか見ないため、"
     echo "        「例外なし・HTTP 200・画面が空」というサイレント障害を検出できない。"
   fi
-  if [ "${#INTEGRATION_TESTS[@]}" -eq 0 ] && [ "${#GOLDEN_PATH_TESTS[@]}" -eq 0 ]; then
+  if [ "$REQUIRE_OBSERVABILITY" = "1" ] && [ "${#OBSERVABILITY_TESTS[@]}" -eq 0 ]; then
+    fail "REQUIRE_OBSERVABILITY=1 but no OBSERVABILITY_TESTS are registered"
+    echo "      → 計装の受け入れ検査（OBS-1〜OBS-8）を登録すること。"
+    echo "        計装の欠落は例外もエラーも出さないため、検査がなければ検出されない"
+    echo "        （skills/migration-observability）。"
+  fi
+  if [ "${#INTEGRATION_TESTS[@]}" -eq 0 ] && [ "${#GOLDEN_PATH_TESTS[@]}" -eq 0 ] \
+      && [ "${#OBSERVABILITY_TESTS[@]}" -eq 0 ]; then
     echo "  （登録テストなし — 各Stepで 02-test/integration/ に追加し登録する）"
     gate_result "integration"
     return 0
@@ -251,6 +266,10 @@ gate_integration() {
   for t in ${GOLDEN_PATH_TESTS[@]+"${GOLDEN_PATH_TESTS[@]}"}; do
     if [ ! -f "$t" ]; then fail "missing golden-path: $t"; continue; fi
     if bash "$t"; then pass "golden-path: $t"; else fail "golden-path: $t"; fi
+  done
+  for t in ${OBSERVABILITY_TESTS[@]+"${OBSERVABILITY_TESTS[@]}"}; do
+    if [ ! -f "$t" ]; then fail "missing observability test: $t"; continue; fi
+    if bash "$t"; then pass "observability: $t"; else fail "observability: $t"; fi
   done
   for t in ${INTEGRATION_TESTS[@]+"${INTEGRATION_TESTS[@]}"}; do
     if [ ! -f "$t" ]; then fail "missing: $t"; continue; fi
@@ -514,8 +533,7 @@ check_knowledge_file() {
 # 対応済・代替実装の各行の否定テスト記録を要求する（CP-13。「0件」は「検出できていない」とも読める）。
 gate_adaptation() {
   echo "=== Gate 7: Adaptation Ledger ==="
-  local pop rows missing_evidence missing_reason unaddressed indep
-  local covered missing_negative p
+  local pop rows missing_evidence missing_reason unaddressed indep missing_negative
   if [ ! -f "$ADAPTATION_LEDGER" ]; then
     if work_plan_confirmed; then
       fail "adaptation ledger not found: $ADAPTATION_LEDGER"
@@ -571,7 +589,7 @@ gate_adaptation() {
   fi
 
   # 未対応件数の報告。Phase 3 の途中は 0 でなくて当然なので FAIL にしない
-  unaddressed="$(ledger_rows | awk -F'|' '{ d=$6; gsub(/^[ \t]+|[ \t]+$/,"",d); if (d ~ /(未対応|unaddressed)/) c++ } END { print c+0 }')"
+  unaddressed="$(unaddressed_count)"
   echo "  ℹ️  未対応件数: $unaddressed / ${rows}（Phase 4 の完了条件はゼロ）"
 
   # 未対応ゼロ＝完了宣言に相当。ここで独立検証の記録と、否定テストの記録を要求する
@@ -587,14 +605,7 @@ gate_adaptation() {
 
     # 検出器の否定テスト（CP-13）。「0件」を対応済の根拠にする前に、検出できることを示させる。
     # 対応済・代替実装の行だけを対象にする（対応不要は理由で既に縛られている）。
-    covered=" $(negative_test_ids | tr '\n' ' ')"
-    missing_negative=""
-    for p in $(ledger_detector_ids); do
-      case "$covered" in
-        *" $p "*) ;;
-        *) missing_negative="$missing_negative $p" ;;
-      esac
-    done
+    missing_negative="$(missing_negative_tests)"
     if [ -n "$missing_negative" ]; then
       fail "unaddressed count is zero but these ledger rows have no NEGATIVE-TEST record:$missing_negative"
       echo "      → 「0件」は「無い」とも「検出できていない」とも読める（CP-13）。検出器を意図的に"
@@ -651,6 +662,42 @@ negative_test_ids() {
       p=$2; gsub(/[^A-Za-z0-9-]/,"",p)
       if (p ~ /^(MP|AP)-[0-9]+$/) print p
     }' | sort -u
+}
+
+# 移行対応台帳の未対応の行数を返す
+unaddressed_count() {
+  ledger_rows | awk -F'|' '{ d=$6; gsub(/^[ \t]+|[ \t]+$/,"",d); if (d ~ /(未対応|unaddressed)/) c++ } END { print c+0 }'
+}
+
+# 否定テストの記録が無い台帳行の識別子を、空白区切りで返す（CP-13。すべて揃っていれば空）
+missing_negative_tests() {
+  local covered p
+  covered=" $(negative_test_ids | tr '\n' ' ')"
+  for p in $(ledger_detector_ids); do
+    case "$covered" in
+      *" $p "*) ;;
+      *) printf ' %s' "$p" ;;
+    esac
+  done
+}
+
+# 移行の完了に相当する状態か。gate_adaptation が完了宣言とみなす条件（実際の行があり、未対応が
+# ゼロで、独立検証と否定テストの記録が揃う）に、work-plan の確定を加えて判定する
+migration_complete() {
+  work_plan_confirmed || return 1
+  [ "$(ledger_rows | wc -l | tr -d ' ')" -gt 0 ] || return 1
+  [ "$(unaddressed_count)" -eq 0 ] || return 1
+  [ "$(independent_verification_rows | wc -l | tr -d ' ')" -gt 0 ] || return 1
+  [ -z "$(missing_negative_tests)" ]
+}
+
+# 移行が完了していて計装の検査が未登録なら、オブザーバビリティ整備（Phase 5。任意）を残タスクとして知らせる。
+# 通知であり FAIL にしない。常に 0 を返し、終了コードに影響させない
+observability_notice() {
+  [ "${#OBSERVABILITY_TESTS[@]}" -eq 0 ] || return 0
+  migration_complete || return 0
+  echo "    ℹ️  残タスク: オブザーバビリティ整備（Phase 5、任意）が未実施である。"
+  echo "       移行は完了している。着手する場合は skills/migration-observability から始める。"
 }
 
 # --- 第8ゲート: プロジェクト情報の出所（⟨inferred⟩ を前提に使わせない） ---------
@@ -779,7 +826,7 @@ do_status() {
   else
     echo "  work-plan: DRAFT（${WORK_PLAN}）→ build/smoke/integration/nonfunc は未適用"
   fi
-  echo "  期待リスト: ${#EXPECTED_ARTIFACTS[@]} 件 / integration: ${#INTEGRATION_TESTS[@]} 件"
+  echo "  期待リスト: ${#EXPECTED_ARTIFACTS[@]} 件 / integration: ${#INTEGRATION_TESTS[@]} 件 / observability: ${#OBSERVABILITY_TESTS[@]} 件"
   if assessment_applicable; then
     echo "  assessment: 適用（分析実行の記録あり → all の最後に自動実行される）"
   else
@@ -1000,6 +1047,7 @@ case "${1:-all}" in
     if assessment_applicable; then do_assessment; fi
     echo ""
     echo "=== ALL VERIFICATION GATES PASSED (substantive: ${SUBSTANTIVE_GATES} gates / ${TOTAL_CHECKS} checks, not-applicable: ${NA_GATES} gates) ==="
+    observability_notice
     if [ "$NA_GATES" -gt 0 ]; then
       echo "    ⚠️  未適用のゲートがある。「全ゲートPASS」ではなく上記の実質件数で報告すること。"
     fi
